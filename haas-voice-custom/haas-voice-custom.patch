@@ -1,0 +1,1031 @@
+diff --git a/source/android/app/build.gradle.kts b/source/android/app/build.gradle.kts
+index 410548f..0f15c17 100644
+--- a/source/android/app/build.gradle.kts
++++ b/source/android/app/build.gradle.kts
+@@ -1,3 +1,4 @@
++// Modified 2026-12-16: custom applicationId, version, and org.json unit-test dependency.
+ plugins {
+     id("com.android.application")
+     id("org.jetbrains.kotlin.android")
+@@ -8,11 +9,11 @@ android {
+     compileSdk = 35
+ 
+     defaultConfig {
+-        applicationId = "com.studioyebisu.haasandroid"
++        applicationId = "com.studioyebisu.haasandroid.custom"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 35
+-        versionName = "0.3.5"
++        versionCode = 3501
++        versionName = "0.3.5-custom"
+ 
+         ndk {
+             abiFilters += listOf("arm64-v8a")
+@@ -54,6 +55,7 @@ android {
+ 
+ dependencies {
+     testImplementation("junit:junit:4.13.2")
++    testImplementation("org.json:json:20240303")
+     implementation("androidx.core:core-ktx:1.15.0")
+     implementation("androidx.appcompat:appcompat:1.7.0")
+     implementation("androidx.activity:activity-ktx:1.9.3")
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormat.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormat.kt
+new file mode 100644
+index 0000000..d6e607b
+--- /dev/null
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormat.kt
+@@ -0,0 +1,170 @@
++package com.studioyebisu.haasandroid
++
++// Modified 2026-12-16: added OpenAI-compatible LLM post-formatting for dictation results.
++
++import android.content.Context
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.ByteArrayOutputStream
++import java.net.HttpURLConnection
++import java.net.URL
++import java.util.concurrent.Executors
++import java.util.concurrent.RejectedExecutionException
++
++internal data class AutoFormatConfig(
++    val enabled: Boolean,
++    val endpoint: String,
++    val model: String,
++    val apiKey: String,
++)
++
++internal object AutoFormat {
++    const val ENABLED = "autoFormatEnabled"
++    const val ENDPOINT = "autoFormatEndpoint"
++    const val MODEL = "autoFormatModel"
++    const val API_KEY = "autoFormatApiKey"
++
++    const val DEFAULT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
++    const val DEFAULT_MODEL = "llama-3.1-8b-instant"
++
++    /** Utterances shorter than this (after removing whitespace) skip formatting. */
++    const val MIN_CHARS = 15
++    const val TIMEOUT_MS = 2800L
++    const val CONNECT_TIMEOUT_MS = 1500
++    const val READ_TIMEOUT_MS = 2500
++    private const val MAX_RESPONSE_BYTES = 256 * 1024
++
++    const val SYSTEM_PROMPT =
++        "あなたは日本語の音声入力テキストを整える校正者です。次のルールに従い、整形後の本文だけを出力してください。\n" +
++            "- 「えー」「あの」「その」「うーん」などのフィラーや言い直しを取り除く\n" +
++            "- 句読点（、。）を補い、読みやすく自然な文にする\n" +
++            "- 文脈に合うように誤変換や同音異義語を修正する\n" +
++            "- 話し手の意味や内容は変えず、情報を追加しない\n" +
++            "- 箇条書きや説明、前置き、引用符は付けず、本文のみを返す"
++
++    fun config(context: Context): AutoFormatConfig {
++        val prefs = context.voicePrefs
++        return AutoFormatConfig(
++            enabled = prefs.getBoolean(ENABLED, true),
++            endpoint = prefs.getString(ENDPOINT, null)?.trim().orEmpty().ifEmpty { DEFAULT_ENDPOINT },
++            model = prefs.getString(MODEL, null)?.trim().orEmpty().ifEmpty { DEFAULT_MODEL },
++            apiKey = prefs.getString(API_KEY, "").orEmpty().trim(),
++        )
++    }
++
++    fun save(context: Context, config: AutoFormatConfig) {
++        context.voicePrefs.edit()
++            .putBoolean(ENABLED, config.enabled)
++            .putString(ENDPOINT, config.endpoint.trim().ifEmpty { DEFAULT_ENDPOINT })
++            .putString(MODEL, config.model.trim().ifEmpty { DEFAULT_MODEL })
++            .putString(API_KEY, config.apiKey.trim())
++            .apply()
++    }
++
++    fun shouldSkip(text: String): Boolean =
++        text.filterNot { it.isWhitespace() }.length < MIN_CHARS
++
++    fun buildRequest(model: String, raw: String): String =
++        JSONObject()
++            .put("model", model)
++            .put("temperature", 0)
++            .put("stream", false)
++            .put(
++                "messages",
++                JSONArray()
++                    .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
++                    .put(JSONObject().put("role", "user").put("content", raw)),
++            )
++            .toString()
++
++    fun parseResponse(body: String): String? {
++        val json = try {
++            JSONObject(body)
++        } catch (_: RuntimeException) {
++            return null
++        }
++        val choices = json.optJSONArray("choices") ?: return null
++        val first = choices.optJSONObject(0) ?: return null
++        val message = first.optJSONObject("message")
++        val content = if (message != null && message.has("content") && !message.isNull("content")) {
++            message.opt("content")?.toString().orEmpty()
++        } else {
++            first.optString("text", "")
++        }
++        return stripCodeFence(content.trim()).ifBlank { null }
++    }
++
++    private fun stripCodeFence(text: String): String {
++        if (!text.startsWith("```")) return text
++        val lines = text.lines()
++        if (lines.size < 2 || !lines.last().trim().startsWith("```")) return text
++        return lines.drop(1).dropLast(1).joinToString("\n").trim()
++    }
++}
++
++/** Receives the recognized text and calls [onResult] with the text to commit (raw text on failure). */
++internal fun interface DictationFormatter {
++    fun format(raw: String, onResult: (String) -> Unit)
++}
++
++internal val PassThroughFormatter = DictationFormatter { raw, onResult -> onResult(raw) }
++
++internal class HttpTextFormatter(private val context: Context) : DictationFormatter {
++    override fun format(raw: String, onResult: (String) -> Unit) {
++        val config = AutoFormat.config(context)
++        if (!config.enabled || config.apiKey.isBlank() || config.endpoint.isBlank()) {
++            onResult(raw)
++            return
++        }
++        try {
++            executor.execute {
++                val formatted = try {
++                    request(config, raw)
++                } catch (_: Exception) {
++                    null
++                }
++                onResult(formatted?.ifBlank { raw } ?: raw)
++            }
++        } catch (_: RejectedExecutionException) {
++            onResult(raw)
++        }
++    }
++
++    private fun request(config: AutoFormatConfig, raw: String): String? {
++        val connection = URL(config.endpoint).openConnection() as? HttpURLConnection ?: return null
++        try {
++            connection.requestMethod = "POST"
++            connection.connectTimeout = AutoFormat.CONNECT_TIMEOUT_MS
++            connection.readTimeout = AutoFormat.READ_TIMEOUT_MS
++            connection.useCaches = false
++            connection.doOutput = true
++            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
++            connection.setRequestProperty("Accept", "application/json")
++            connection.setRequestProperty("Authorization", "Bearer " + config.apiKey)
++            val payload = AutoFormat.buildRequest(config.model, raw).toByteArray(Charsets.UTF_8)
++            connection.setFixedLengthStreamingMode(payload.size)
++            connection.outputStream.use { it.write(payload) }
++            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
++            val body = connection.inputStream.use { stream ->
++                val output = ByteArrayOutputStream()
++                val buffer = ByteArray(8192)
++                while (output.size() < MAX_RESPONSE_BYTES) {
++                    val read = stream.read(buffer)
++                    if (read < 0) break
++                    output.write(buffer, 0, read)
++                }
++                output.toString("UTF-8")
++            }
++            return AutoFormat.parseResponse(body)
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    companion object {
++        private const val MAX_RESPONSE_BYTES = 256 * 1024
++        private val executor = Executors.newSingleThreadExecutor { thread ->
++            Thread(thread, "HaasTextFormatter").apply { isDaemon = true }
++        }
++    }
++}
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormatDialog.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormatDialog.kt
+new file mode 100644
+index 0000000..1b608ca
+--- /dev/null
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/AutoFormatDialog.kt
+@@ -0,0 +1,116 @@
++package com.studioyebisu.haasandroid
++
++// Modified 2026-12-16: settings dialog for LLM auto-formatting (ON/OFF, endpoint, model, API key).
++
++import android.text.InputFilter
++import android.text.InputType
++import android.view.ViewGroup
++import android.widget.EditText
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import androidx.appcompat.app.AlertDialog
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
++import com.google.android.material.materialswitch.MaterialSwitch
++
++internal class AutoFormatDialog(private val owner: MainActivity, private val changed: () -> Unit) {
++    fun show() {
++        val density = owner.resources.displayMetrics.density
++        fun dp(value: Int) = (value * density + 0.5f).toInt()
++        val config = AutoFormat.config(owner)
++        val section = LinearLayout(owner).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(24), dp(8), dp(24), 0)
++        }
++        fun label(text: String) = TextView(owner).apply {
++            this.text = text
++            textSize = 13f
++            setTextColor(owner.getColor(R.color.haas_muted))
++            setPadding(0, dp(10), 0, 0)
++        }
++        fun field(hintText: String, value: String, type: Int) = EditText(owner).apply {
++            hint = hintText
++            setText(value)
++            inputType = type
++            filters = arrayOf(InputFilter.LengthFilter(256))
++            importantForAutofill = EditText.IMPORTANT_FOR_AUTOFILL_NO
++            isSaveEnabled = false
++            setSingleLine(true)
++        }
++        val enabled = MaterialSwitch(owner).apply {
++            text = "自動整形を使う"
++            isChecked = config.enabled
++            setPadding(0, dp(4), 0, dp(4))
++        }
++        val endpoint = field(
++            "接続先URL（OpenAI互換チャットAPI）",
++            config.endpoint,
++            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
++        )
++        val model = field("モデル名", config.model, InputType.TYPE_CLASS_TEXT)
++        val apiKey = field(
++            "APIキー（端末内に保存）",
++            config.apiKey,
++            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
++        )
++        val note = TextView(owner).apply {
++            text = "15文字未満の短い発話は整形しません。通信エラー・約3秒のタイムアウト・OFF時・APIキー未設定時は、認識した言葉をそのまま使います。整形のあとに単語登録の置き換えを適用します。\n\nAPIキーはこの端末内にだけ保存し、整形の通信先以外には送りません。"
++            textSize = 12f
++            setTextColor(owner.getColor(R.color.haas_muted))
++            setPadding(0, dp(12), 0, dp(4))
++        }
++        section.addView(enabled, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        section.addView(label("接続先URL"))
++        section.addView(endpoint, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        section.addView(label("モデル名"))
++        section.addView(model, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        section.addView(label("APIキー"))
++        section.addView(apiKey, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        section.addView(note)
++        val scroll = ScrollView(owner).apply { addView(section) }
++
++        val dialog = MaterialAlertDialogBuilder(owner)
++            .setTitle("自動整形（AI文章補正）")
++            .setView(scroll)
++            .setNeutralButton("初期値", null)
++            .setNegativeButton("キャンセル", null)
++            .setPositiveButton("保存", null)
++            .create()
++        dialog.setOnShowListener {
++            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
++                enabled.isChecked = true
++                endpoint.setText(AutoFormat.DEFAULT_ENDPOINT)
++                model.setText(AutoFormat.DEFAULT_MODEL)
++                apiKey.setText("")
++                endpoint.error = null
++            }
++            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
++                val url = endpoint.text.toString().trim().ifEmpty { AutoFormat.DEFAULT_ENDPOINT }
++                if (!url.startsWith("https://")) {
++                    endpoint.error = "https:// で始まるURLを入力してください（暗号化されない http は使えません）"
++                    return@setOnClickListener
++                }
++                val key = apiKey.text.toString().trim()
++                AutoFormat.save(
++                    owner,
++                    AutoFormatConfig(
++                        enabled = enabled.isChecked,
++                        endpoint = url,
++                        model = model.text.toString().trim().ifEmpty { AutoFormat.DEFAULT_MODEL },
++                        apiKey = key,
++                    ),
++                )
++                changed()
++                val message = when {
++                    enabled.isChecked && key.isEmpty() -> "保存しました。APIキーが空のため、まだ整形は動きません"
++                    enabled.isChecked -> "自動整形の設定を保存しました"
++                    else -> "自動整形をオフにして保存しました"
++                }
++                Toast.makeText(owner, message, Toast.LENGTH_LONG).show()
++                dialog.dismiss()
++            }
++        }
++        dialog.show()
++    }
++}
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/DictationSession.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/DictationSession.kt
+index a2279e9..26af819 100644
+--- a/source/android/app/src/main/java/com/studioyebisu/haasandroid/DictationSession.kt
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/DictationSession.kt
+@@ -1,5 +1,7 @@
+ package com.studioyebisu.haasandroid
+ 
++// Modified 2026-12-16: inserted async LLM formatting before result delivery.
++
+ import android.app.KeyguardManager
+ import android.content.Context
+ import android.os.Handler
+@@ -39,6 +41,7 @@ internal class DictationSession(
+     private val onError: (String) -> Unit,
+     private val onReady: () -> Unit = {},
+     private val deviceUnlocked: () -> Boolean = { true },
++    private val formatter: DictationFormatter = PassThroughFormatter,
+ ) {
+     constructor(
+         context: Context,
+@@ -50,6 +53,7 @@ internal class DictationSession(
+     ) : this(
+         HandlerMain(), captureThread, microphone(context.applicationContext), EngineInference(context.applicationContext),
+         onLevel, onProcessing, onResult, onError, onReady, context.applicationContext::isDictationUnlocked,
++        HttpTextFormatter(context.applicationContext),
+     )
+ 
+     private data class Meter(val level: Float, val seconds: Float)
+@@ -64,6 +68,9 @@ internal class DictationSession(
+         val meterPending = AtomicBoolean()
+         var processing = false
+         var ready = false
++        var formatting = false
++        var delivered = false
++        var formatTimeout: Runnable? = null
+ 
+         @Volatile
+         var meter = Meter(0f, 0f)
+@@ -121,6 +128,7 @@ internal class DictationSession(
+         runs.decrementAndGet()
+         main.remove(run.timeout)
+         main.remove(run.checkLock)
++        run.formatTimeout?.let(main::remove)
+         run.abort()
+     }
+ 
+@@ -294,11 +302,33 @@ internal class DictationSession(
+     }
+ 
+     private fun complete(run: Run, text: String = "", error: String? = null) {
+-        if (!canContinue(run)) return
++        if (!canContinue(run) || run.formatting) return
++        if (error != null || AutoFormat.shouldSkip(text)) {
++            deliver(run, text, error)
++            return
++        }
++        run.formatting = true
++        val timeout = Runnable { deliver(run, text, null) }
++        run.formatTimeout = timeout
++        main.post(timeout, AutoFormat.TIMEOUT_MS)
++        try {
++            formatter.format(text) { formatted ->
++                val next = formatted.ifBlank { text }
++                main.post(Runnable { deliver(run, next, null) })
++            }
++        } catch (_: RuntimeException) {
++            deliver(run, text, null)
++        }
++    }
++
++    private fun deliver(run: Run, text: String, error: String?) {
++        if (!canContinue(run) || run.delivered) return
++        run.delivered = true
+         active = null
+         runs.decrementAndGet()
+         main.remove(run.timeout)
+         main.remove(run.checkLock)
++        run.formatTimeout?.let(main::remove)
+         if (error == null) onResult(text) else onError(error)
+     }
+ 
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/FloatingVoiceService.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/FloatingVoiceService.kt
+index cc3b6b1..8801681 100644
+--- a/source/android/app/src/main/java/com/studioyebisu/haasandroid/FloatingVoiceService.kt
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/FloatingVoiceService.kt
+@@ -1,5 +1,7 @@
+ package com.studioyebisu.haasandroid
+ 
++// Modified 2026-12-16: keep the result after focus loss (clipboard fallback).
++
+ import android.Manifest
+ import android.annotation.SuppressLint
+ import android.app.NotificationChannel
+@@ -153,7 +155,7 @@ class FloatingVoiceService : Service() {
+                 },
+                 onResult = ::deliver,
+                 onError = {
+-                    if (isDictationUnlocked()) notice(it.removeSuffix("。")) else syncVisibility()
++                    if (isDictationUnlocked()) notice(it.removeSuffix("。")) else change(State.Idle)
+                 },
+             )
+             bindGesture()
+@@ -208,6 +210,11 @@ class FloatingVoiceService : Service() {
+         if (quickWord != null && !isDictationUnlocked()) quickWord?.dismiss()
+         if (!shouldShow()) {
+             clearPress()
++            if (state is State.Processing) {
++                window.root.animate().cancel()
++                window.setVisible(false)
++                return
++            }
+             if (state != State.Idle) {
+                 session.cancel()
+                 main.removeCallbacks(reset)
+@@ -297,12 +304,29 @@ class FloatingVoiceService : Service() {
+         change(State.Idle)
+     }
+ 
++    private fun stashToClipboard(text: String) {
++        val saved = VoiceText.copy(this, text)
++        Toast.makeText(
++            this,
++            if (saved) "クリップボードに保存しました" else "クリップボードにコピーできません",
++            Toast.LENGTH_SHORT,
++        ).show()
++    }
++
+     private fun deliver(raw: String) {
+-        if (!active || !shouldShow()) return syncVisibility()
++        if (!active) return
+         val recognitionMs = SystemClock.elapsedRealtime() - stoppedAt
+         val destination = (state as? State.Processing)?.destination ?: return
+         val text = VoiceText.format(this, raw)
+-        if (text.isBlank()) return notice("聞き取れませんでした")
++        if (text.isBlank()) {
++            if (shouldShow()) notice("聞き取れませんでした") else change(State.Idle)
++            return
++        }
++        if (!shouldShow()) {
++            stashToClipboard(text)
++            change(State.Idle)
++            return
++        }
+         val target = (destination as? Destination.Editable)?.target
+         if (target == null) {
+             change(State.Copy(text), 10_000)
+@@ -313,7 +337,10 @@ class FloatingVoiceService : Service() {
+         target.owner.insert(target, text, { active && state === pending }) { result ->
+             if (state !== pending || !active) return@insert
+             when (result) {
+-                WriteResult.NotWritten -> change(State.Copy(text), 10_000)
++                WriteResult.NotWritten -> {
++                    stashToClipboard(text)
++                    change(State.Copy(text), 10_000)
++                }
+                 WriteResult.Unconfirmed -> notice("入力欄を確認してください")
+                 is WriteResult.Inserted -> {
+                     val totalMs = SystemClock.elapsedRealtime() - stoppedAt
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/HaasInputMethodService.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/HaasInputMethodService.kt
+index 787d16e..ccc6b7f 100644
+--- a/source/android/app/src/main/java/com/studioyebisu/haasandroid/HaasInputMethodService.kt
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/HaasInputMethodService.kt
+@@ -1,5 +1,7 @@
+ package com.studioyebisu.haasandroid
+ 
++// Modified 2026-12-16: keep formatted result on focus loss (clipboard fallback).
++
+ import android.annotation.SuppressLint
+ import android.app.KeyguardManager
+ import android.content.BroadcastReceiver
+@@ -31,6 +33,7 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.ScrollView
+ import android.widget.TextView
++import android.widget.Toast
+ import androidx.annotation.StringRes
+ import androidx.core.content.ContextCompat
+ import androidx.core.view.ViewCompat
+@@ -240,7 +243,7 @@ class HaasInputMethodService : InputMethodService() {
+         super.onStartInput(info, restarting)
+         clearPendingAnchor()
+         emojiState.close()
+-        state.onStartInput(info?.initialSelStart ?: -1, info?.initialSelEnd ?: -1) { session.cancel() }
++        state.onStartInput(info?.initialSelStart ?: -1, info?.initialSelEnd ?: -1, preservingResultCancel())
+         syncVisible()
+         inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+         render()
+@@ -255,7 +258,8 @@ class HaasInputMethodService : InputMethodService() {
+             info?.initialSelEnd ?: -1,
+             isScreenInteractive(),
+             isKeyguardLocked(),
+-        ) { session.cancel() }
++            preservingResultCancel(),
++        )
+         syncVisible()
+         inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+         render()
+@@ -317,9 +321,10 @@ class HaasInputMethodService : InputMethodService() {
+         super.onUpdateSelection(
+             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd,
+         )
++        val keepResult = preservingResultCancel()
+         val cancelled = state.onSelectionUpdated(
+             oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+-        ) { session.cancel() }
++        ) { keepResult() }
+         if (cancelled) {
+             clearPendingAnchor()
+             inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+@@ -393,7 +398,7 @@ class HaasInputMethodService : InputMethodService() {
+                 sameEditor = sameEditor(target.editor) && isLiveUnlocked(),
+                 inputViewShown = isInputViewShown,
+                 readSnapshot = { snapshot(target.editor.connection) },
+-                cancelSession = { session.cancel() },
++                cancelSession = preservingResultCancel(),
+             )
+             if (!ok) {
+                 inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+@@ -413,10 +418,15 @@ class HaasInputMethodService : InputMethodService() {
+             cancelSession = { session.cancel() },
+         )
+         val ready = when (action) {
+-            ImeCommitAction.Ignore, ImeCommitAction.Deferred -> return
++            ImeCommitAction.Deferred -> return
++            ImeCommitAction.Ignore -> {
++                stashLateResult(VoiceText.format(this, raw))
++                return
++            }
+             ImeCommitAction.EditorChanged -> {
+                 clearPendingAnchor()
+                 inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
++                stashLateResult(VoiceText.format(this, raw))
+                 render(R.string.ime_status_editor_changed)
+                 return
+             }
+@@ -434,6 +444,7 @@ class HaasInputMethodService : InputMethodService() {
+ 
+         val connection = target.editor.connection
+         if (anchor.start > Int.MAX_VALUE - text.length || snapshot(connection) != anchor || !isCurrent(target)) {
++            stashLateResult(text)
+             render(R.string.ime_status_editor_changed)
+             return
+         }
+@@ -443,6 +454,7 @@ class HaasInputMethodService : InputMethodService() {
+             connection.finishComposingText() && connection.commitText(text, 1)
+         }
+         if (!committed) {
++            stashLateResult(text)
+             render(R.string.ime_status_insert_failed)
+             return
+         }
+@@ -451,6 +463,22 @@ class HaasInputMethodService : InputMethodService() {
+         render(R.string.ime_status_inserted)
+     }
+ 
++    private fun stashLateResult(formatted: String) {
++        if (formatted.isBlank()) return
++        val saved = VoiceText.copy(this, formatted)
++        Toast.makeText(
++            this,
++            if (saved) "クリップボードに保存しました" else "クリップボードにコピーできません",
++            Toast.LENGTH_SHORT,
++        ).show()
++    }
++
++    /** Does not cancel a session that is already formatting, so its result can be stashed to the clipboard. */
++    private fun preservingResultCancel(): () -> Unit {
++        val keepResult = state.active?.processing == true
++        return { if (!keepResult) session.cancel() }
++    }
++
+     private fun undoVoice() {
+         clearPendingAnchor()
+         val last = state.takeUndo { session.cancel() } ?: return
+@@ -746,7 +774,7 @@ class HaasInputMethodService : InputMethodService() {
+     private fun leaveInput() {
+         clearPendingAnchor()
+         emojiState.close()
+-        state.onLeaveInput { session.cancel() }
++        state.onLeaveInput(preservingResultCancel())
+         syncVisible()
+         inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+         render()
+@@ -755,7 +783,7 @@ class HaasInputMethodService : InputMethodService() {
+     private fun resetInput() {
+         clearPendingAnchor()
+         emojiState.close()
+-        state.reset { session.cancel() }
++        state.reset(preservingResultCancel())
+         inputView?.findViewById<View>(R.id.imeMicBtn)?.isPressed = false
+         render()
+     }
+diff --git a/source/android/app/src/main/java/com/studioyebisu/haasandroid/MainActivity.kt b/source/android/app/src/main/java/com/studioyebisu/haasandroid/MainActivity.kt
+index a582b0d..d95ee64 100644
+--- a/source/android/app/src/main/java/com/studioyebisu/haasandroid/MainActivity.kt
++++ b/source/android/app/src/main/java/com/studioyebisu/haasandroid/MainActivity.kt
+@@ -1,5 +1,7 @@
+ package com.studioyebisu.haasandroid
+ 
++// Modified 2026-12-16: added auto-format settings and clipboard fallback.
++
+ import android.Manifest
+ import android.annotation.SuppressLint
+ import android.content.Intent
+@@ -155,6 +157,7 @@ class MainActivity : AppCompatActivity() {
+             else startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+         }
+         findViewById<View>(R.id.wordsBtn).setOnClickListener { VoiceOptions(this, ::refresh).dictionary() }
++        findViewById<View>(R.id.autoFormatBtn).setOnClickListener { AutoFormatDialog(this, ::refresh).show() }
+         findViewById<View>(R.id.options).setOnClickListener { VoiceOptions(this, ::refresh).show() }
+         findViewById<View>(R.id.cancelBtn).setOnClickListener { cancelMemo() }
+         findViewById<View>(R.id.copyBtn).setOnClickListener {
+@@ -375,6 +378,12 @@ class MainActivity : AppCompatActivity() {
+         val packs = WordPack.entries.filterNot { it.bundled }
+         val installed = packs.count { voicePrefs.contains(it.key) }
+         findViewById<TextView>(R.id.packCount).text = getString(R.string.pack_count, installed, packs.size)
++        val autoFormat = AutoFormat.config(this)
++        findViewById<TextView>(R.id.autoFormatStatus).text = when {
++            !autoFormat.enabled -> "オフ"
++            autoFormat.apiKey.isBlank() -> "APIキー未設定"
++            else -> "オン"
++        }
+     }
+ 
+     @SuppressLint("ClickableViewAccessibility")
+@@ -422,8 +431,9 @@ class MainActivity : AppCompatActivity() {
+             editor.text.replace(target.from, target.to, text)
+             editor.setSelection(target.from + text.length)
+         } else {
+-            Snackbar.make(editor, "入力位置が変わりました", Snackbar.LENGTH_LONG)
+-                .setAction("コピー") { VoiceText.copy(this, text) }.show()
++            val saved = VoiceText.copy(this, text)
++            if (saved) message("入力位置が変わったためクリップボードに保存しました")
++            else Snackbar.make(editor, "入力位置が変わりました", Snackbar.LENGTH_LONG).show()
+         }
+     }
+ 
+diff --git a/source/android/app/src/main/res/layout/activity_main.xml b/source/android/app/src/main/res/layout/activity_main.xml
+index c66f8c4..f030b0b 100644
+--- a/source/android/app/src/main/res/layout/activity_main.xml
++++ b/source/android/app/src/main/res/layout/activity_main.xml
+@@ -1,3 +1,4 @@
++<!-- Modified 2026-12-16: added auto-format settings row. -->
+ <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:app="http://schemas.android.com/apk/res-auto"
+     android:id="@+id/page"
+@@ -299,6 +300,27 @@
+                 <ImageView android:layout_width="16dp" android:layout_height="16dp"
+                     android:importantForAccessibility="no" android:alpha="0.5" android:src="@drawable/ic_chevron" />
+             </LinearLayout>
++            <View android:layout_width="match_parent" android:layout_height="1dp"
++                android:layout_marginStart="54dp" android:layout_marginEnd="16dp" android:background="#303238" />
++            <LinearLayout
++                android:id="@+id/autoFormatBtn"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:minHeight="56dp"
++                android:background="?attr/selectableItemBackground"
++                android:paddingHorizontal="16dp"
++                android:paddingVertical="9dp"
++                android:orientation="horizontal"
++                android:focusable="true"
++                android:gravity="center_vertical">
++                <ImageView android:layout_width="22dp" android:layout_height="22dp"
++                    android:importantForAccessibility="no" android:src="@drawable/ic_sliders" />
++                <TextView style="@style/VoiceBody" android:layout_width="0dp" android:layout_weight="1"
++                    android:layout_marginStart="14dp" android:text="自動整形（AI文章補正）" />
++                <TextView android:id="@+id/autoFormatStatus" style="@style/VoiceHint" android:layout_marginHorizontal="8dp" />
++                <ImageView android:layout_width="16dp" android:layout_height="16dp"
++                    android:importantForAccessibility="no" android:alpha="0.5" android:src="@drawable/ic_chevron" />
++            </LinearLayout>
+             <View android:layout_width="match_parent" android:layout_height="1dp"
+                 android:layout_marginStart="54dp" android:layout_marginEnd="16dp" android:background="#303238" />
+             <LinearLayout android:id="@+id/dictionaryDownloads"
+diff --git a/source/android/app/src/main/res/values/strings.xml b/source/android/app/src/main/res/values/strings.xml
+index 63b8f4d..e83f4f0 100644
+--- a/source/android/app/src/main/res/values/strings.xml
++++ b/source/android/app/src/main/res/values/strings.xml
+@@ -1,11 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
++    <!-- Modified 2026-12-16: distinct labels for the custom auto-format build. -->
+     <bool name="direct_input_supported">false</bool>
+-    <string name="app_name">Haas Voice</string>
++    <string name="app_name">Haas Voice 自動整形</string>
+     <string name="cancel_dictation">音声入力をキャンセル</string>
+     <string name="float_mic">Haas 音声入力</string>
+-    <string name="ime_label">Haas-ja 音声入力</string>
++    <string name="ime_label">Haas-ja 音声入力（自動整形）</string>
+     <string name="ime_subtype_ja">日本語 (音声)</string>
+-    <string name="accessibility_service_label">Haas-ja 直接入力</string>
++    <string name="accessibility_service_label">Haas-ja 直接入力（自動整形）</string>
+     <string name="accessibility_service_desc">いつものキーボードを使いながら、音声をカーソル位置に入力します。録音操作の後、選択範囲と前後の文字を端末内で確認します。画面全体は取得しません。パスワード欄や学習を許可しない欄では使えません。</string>
+ </resources>
+diff --git a/source/android/app/src/test/java/com/studioyebisu/haasandroid/AutoFormatTest.kt b/source/android/app/src/test/java/com/studioyebisu/haasandroid/AutoFormatTest.kt
+new file mode 100644
+index 0000000..3e9fe64
+--- /dev/null
++++ b/source/android/app/src/test/java/com/studioyebisu/haasandroid/AutoFormatTest.kt
+@@ -0,0 +1,72 @@
++package com.studioyebisu.haasandroid
++
++import org.json.JSONObject
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class AutoFormatTest {
++    @Test
++    fun shortUtterancesAreSkippedAfterRemovingWhitespace() {
++        assertTrue(AutoFormat.shouldSkip(""))
++        assertTrue(AutoFormat.shouldSkip("短い"))
++        assertTrue(AutoFormat.shouldSkip("あ".repeat(14)))
++        assertTrue(AutoFormat.shouldSkip("あ い　う え お か き く け こ")) // 10 chars, 10 spaces
++        assertFalse(AutoFormat.shouldSkip("あ".repeat(15)))
++        assertFalse(AutoFormat.shouldSkip("あ い う え お か き く け こ さ し す せ そ")) // 15 chars, 14 spaces
++        assertEquals(15, AutoFormat.MIN_CHARS)
++    }
++
++    @Test
++    fun timeoutStaysInsideTwoToThreeSeconds() {
++        assertTrue(AutoFormat.TIMEOUT_MS in 2000L..3000L)
++        assertTrue(AutoFormat.CONNECT_TIMEOUT_MS + AutoFormat.READ_TIMEOUT_MS <= 4000)
++    }
++
++    @Test
++    fun requestCarriesModelAndJapaneseFormattingPrompt() {
++        val user = "えー今日の天気は晴れです明日も晴れでしょう"
++        val request = JSONObject(AutoFormat.buildRequest("my-fast-model", user))
++        assertEquals("my-fast-model", request.getString("model"))
++        assertEquals(0, request.getInt("temperature"))
++        assertFalse(request.getBoolean("stream"))
++        val messages = request.getJSONArray("messages")
++        assertEquals(2, messages.length())
++        assertEquals("system", messages.getJSONObject(0).getString("role"))
++        val prompt = messages.getJSONObject(0).getString("content")
++        assertTrue(prompt.contains("フィラー"))
++        assertTrue(prompt.contains("句読点"))
++        assertTrue(prompt.contains("誤変換"))
++        assertTrue(prompt.contains("意味"))
++        assertEquals("user", messages.getJSONObject(1).getString("role"))
++        assertEquals(user, messages.getJSONObject(1).getString("content"))
++    }
++
++    @Test
++    fun parsesOpenAiCompatibleChatCompletion() {
++        val body = """{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"  今日の天気は晴れです。明日も晴れでしょう。 \n"}}]}"""
++        assertEquals("今日の天気は晴れです。明日も晴れでしょう。", AutoFormat.parseResponse(body))
++    }
++
++    @Test
++    fun fallsBackForMissingEmptyOrInvalidResponses() {
++        assertNull(AutoFormat.parseResponse(""))
++        assertNull(AutoFormat.parseResponse("not json"))
++        assertNull(AutoFormat.parseResponse("""{"choices":[]}"""))
++        assertNull(AutoFormat.parseResponse("""{"choices":[{"message":{"content":""}}]}"""))
++        assertNull(AutoFormat.parseResponse("""{"choices":[{"message":{"content":null}}]}"""))
++        assertNull(AutoFormat.parseResponse("""{"error":{"message":"bad key"}}"""))
++        assertEquals("本文だけ", AutoFormat.parseResponse("""{"choices":[{"message":{"content":"\n```text\n本文だけ\n```\n"}}]}"""))
++    }
++
++    @Test
++    fun wordDictionaryIsAppliedAfterLlmFormatting() {
++        val recognized = "えびすのことをえびすと呼んだ"
++        val llmFormatted = VoiceText.format(recognized, emptyMap(), false)
++        assertEquals("えびすのことをえびすと呼んだ", llmFormatted)
++        val finalText = VoiceText.format(llmFormatted, mapOf("えびす" to "ヱビス"), false)
++        assertEquals("ヱビスのことをヱビスと呼んだ", finalText)
++    }
++}
+diff --git a/source/android/app/src/test/java/com/studioyebisu/haasandroid/DictationSessionTest.kt b/source/android/app/src/test/java/com/studioyebisu/haasandroid/DictationSessionTest.kt
+index acd63ca..7f46d7d 100644
+--- a/source/android/app/src/test/java/com/studioyebisu/haasandroid/DictationSessionTest.kt
++++ b/source/android/app/src/test/java/com/studioyebisu/haasandroid/DictationSessionTest.kt
+@@ -407,7 +407,157 @@ class DictationSessionTest {
+         assertEquals(listOf("processing", "error"), harness.events)
+     }
+ 
+-    private class Harness {
++    @Test
++    fun longDictationIsFormattedBeforeDelivery() {
++        val formatter = FakeFormatter { "整形済みの文章です、テスト。" }
++        val harness = Harness(formatter)
++        val raw = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.engine.firstText = raw
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertEquals(listOf(raw), formatter.inputs)
++        assertTrue(harness.events.contains("processing"))
++        assertFalse(harness.events.any { it.startsWith("result:") })
++        formatter.flush()
++        harness.main.flush()
++        assertEquals("result:整形済みの文章です、テスト。", harness.events.last())
++        assertEquals(1, harness.events.count { it.startsWith("result:") })
++    }
++
++    @Test
++    fun shortDictationSkipsFormatter() {
++        val formatter = FakeFormatter { "never" }
++        val harness = Harness(formatter)
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertTrue(formatter.inputs.isEmpty())
++        assertEquals(listOf("processing", "result:前半"), harness.events)
++    }
++
++    @Test
++    fun formatterTimeoutFallsBackToRawAndLateReplyIsIgnored() {
++        val formatter = FakeFormatter { "遅すぎた整形結果です、テスト。" }
++        formatter.hold = true
++        val harness = Harness(formatter)
++        val raw = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.engine.firstText = raw
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertEquals(1, formatter.inputs.size)
++        assertFalse(harness.events.any { it.startsWith("result:") })
++        harness.main.advance(AutoFormat.TIMEOUT_MS)
++        assertEquals(listOf("processing", "result:$raw"), harness.events)
++        formatter.flush()
++        harness.main.flush()
++        assertEquals(1, harness.events.count { it.startsWith("result:") })
++        assertFalse(DictationSession.busy)
++    }
++
++    @Test
++    fun blankFormatterReplyFallsBackToRaw() {
++        val formatter = FakeFormatter { "   " }
++        val harness = Harness(formatter)
++        val raw = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.engine.firstText = raw
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        formatter.flush()
++        harness.main.flush()
++        assertEquals(listOf("processing", "result:$raw"), harness.events)
++    }
++
++    @Test
++    fun formatterExceptionFallsBackToRaw() {
++        val formatter = DictationFormatter { _, _ -> throw IllegalStateException("offline") }
++        val harness = Harness(formatter)
++        val raw = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.engine.firstText = raw
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertEquals(listOf("processing", "result:$raw"), harness.events)
++        assertFalse(DictationSession.busy)
++    }
++
++    @Test
++    fun cancelDuringFormattingDropsTheResult() {
++        val formatter = FakeFormatter { "整形済みの文章です、テスト。" }
++        formatter.hold = true
++        val harness = Harness(formatter)
++        harness.engine.firstText = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertEquals(1, formatter.inputs.size)
++        harness.session.cancel()
++        formatter.flush()
++        harness.main.flush()
++        assertEquals(listOf("processing"), harness.events)
++        assertFalse(DictationSession.busy)
++        assertTrue(harness.main.empty)
++    }
++
++    @Test
++    fun lockDuringFormattingDropsTheResult() {
++        val formatter = FakeFormatter { "整形済みの文章です、テスト。" }
++        formatter.hold = true
++        val harness = Harness(formatter)
++        harness.engine.firstText = "えー今日の天気は晴れです明日も晴れでしょう"
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        harness.unlocked = false
++        harness.main.advance(150)
++        formatter.flush()
++        harness.main.flush()
++        assertEquals(listOf("processing", "error"), harness.events)
++        assertFalse(DictationSession.busy)
++    }
++
++    @Test
++    fun recognitionErrorIsNotFormatted() {
++        val formatter = FakeFormatter { "never" }
++        val harness = Harness(formatter)
++        harness.engine.failOnChunk = 1
++        harness.open = { Input(listOf(3_200 to 2_000)) { harness.session.finish() } }
++        assertTrue(harness.session.start())
++        harness.capture.runNext()
++        harness.drain()
++        assertTrue(formatter.inputs.isEmpty())
++        assertEquals(listOf("processing", "error"), harness.events)
++    }
++
++    private class FakeFormatter(private val reply: (String) -> String) : DictationFormatter {
++        val inputs = mutableListOf<String>()
++        private val pending = TaskQueue()
++        private var held = mutableListOf<() -> Unit>()
++        var hold = false
++
++        override fun format(raw: String, onResult: (String) -> Unit) {
++            inputs.add(raw)
++            if (hold) held.add { onResult(reply(raw)) } else pending.execute { onResult(reply(raw)) }
++        }
++
++        fun flush() {
++            pending.flush()
++            val tasks = held
++            held = mutableListOf()
++            tasks.forEach { it() }
++        }
++    }
++
++    private class Harness(formatter: DictationFormatter = PassThroughFormatter) {
+         val main = MainQueue()
+         val capture = TaskQueue()
+         val engine = FakeInference()
+@@ -428,6 +578,7 @@ class DictationSessionTest {
+             { events.add("error") },
+             { readyCount++ },
+             deviceUnlocked = { unlocked },
++            formatter = formatter,
+         )
+ 
+         fun drain() {
+@@ -483,6 +634,8 @@ class DictationSessionTest {
+         private var loaded = false
+         val chunks = mutableListOf<ShortArray>()
+         var failOnChunk = -1
++        var firstText = "前半"
++        var laterText = "後半"
+ 
+         override fun submit(task: () -> Unit) = tasks.execute(Runnable(task))
+ 
+@@ -496,8 +649,8 @@ class DictationSessionTest {
+             chunks.add(samples)
+             return when (chunks.size) {
+                 failOnChunk -> null
+-                1 -> "前半"
+-                else -> "後半"
++                1 -> firstText
++                else -> laterText
+             }
+         }
+ 
+diff --git a/source/notices/CUSTOM-CHANGES.txt b/source/notices/CUSTOM-CHANGES.txt
+new file mode 100644
+index 0000000..4ca53d2
+--- /dev/null
++++ b/source/notices/CUSTOM-CHANGES.txt
+@@ -0,0 +1,32 @@
++Haas Voice 自動整形（カスタム改造版） 変更内容
++================================================
++
++Original: Haas Voice for Android v0.3.5
++Copyright 2026 Studio Yebisu
++Licensed under the Apache License, Version 2.0.
++https://github.com/yebisu0529-ship-it/Haas-Voice
++
++Modified 2026-12-16 (custom build for personal use):
++
++- Added AutoFormat.kt: optional Japanese text formatting through an
++  OpenAI-compatible chat completions endpoint (default: Groq API,
++  model llama-3.1-8b-instant). API key is entered by the user and stored
++  only in the app's private SharedPreferences on the device.
++- DictationSession.kt: inserted one async formatting step before the
++  result is delivered to all three dictation routes (floating direct
++  input, voice keyboard, voice memo). Timeout 2.8 seconds; short
++  utterances under 15 non-whitespace characters are skipped; any error,
++  timeout, disabled setting, or missing API key falls back to the raw
++  recognition result. Word dictionary replacement runs after formatting.
++- AutoFormatDialog.kt, MainActivity.kt, activity_main.xml: added the
++  auto-format settings (ON/OFF, endpoint URL, model name, masked API key)
++  and clipboard fallback when the memo input position changed.
++- FloatingVoiceService.kt, HaasInputMethodService.kt: when focus/input
++  is lost during formatting, the formatted result is copied to the
++  clipboard and a Toast is shown instead of being discarded.
++- build.gradle.kts: changed applicationId to
++  com.studioyebisu.haasandroid.custom, versionName to 0.3.5-custom,
++  versionCode to 3501; added org.json as a unit-test dependency.
++- strings.xml: app/IME/accessibility labels now end with （自動整形）.
++- The native recognition library libhaas_android.so is unchanged and
++  reused from the official v0.3.5 APK (Apache-2.0).
