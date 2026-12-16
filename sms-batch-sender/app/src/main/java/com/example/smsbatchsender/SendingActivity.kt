@@ -30,6 +30,9 @@ class SendingActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySendingBinding
     private lateinit var adapter: SendStatusAdapter
 
+    /** この画面から送信を始めた直後か（Service が動き出すまでの一瞬の表示用）。 */
+    private var startingSend = false
+
     private val listener = object : SmsSendState.Listener {
         override fun onSendStateChanged() {
             render()
@@ -86,6 +89,7 @@ class SendingActivity : AppCompatActivity() {
     }
 
     private fun startSendService(ids: ArrayList<String>) {
+        startingSend = true
         ContextCompat.startForegroundService(this, SmsSendService.startIntent(this, ids))
 
         // 通知が許可されていなくても送信は続く（進み具合が通知に出ないだけ）
@@ -105,8 +109,11 @@ class SendingActivity : AppCompatActivity() {
     private fun render() {
         adapter.submit(SmsSendState.items)
 
+        if (SmsSendState.runState != SmsSendState.RunState.IDLE) startingSend = false
+        // 送信を始めた直後は、Service が動き出すまで「準備中」を出す
+        val runState = if (startingSend) SmsSendState.RunState.RUNNING else SmsSendState.runState
         val total = SmsSendState.total
-        when (SmsSendState.runState) {
+        when (runState) {
             SmsSendState.RunState.RUNNING -> {
                 if (total == 0) {
                     binding.progressText.setText(R.string.sending_preparing_progress)
