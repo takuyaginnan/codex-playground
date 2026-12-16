@@ -89,7 +89,7 @@
     <string name="sending_keep_open">画面を消しても、別のアプリに切り替えても送信は続きます</string>
     <string name="sending_progress">%1$d / %2$d 件を送信中…</string>
     <string name="sending_done_progress">完了：成功 %1$d 件／失敗 %2$d 件</string>
-    <string name="sending_idle_progress">送信していません</string>
+    <string name="sending_idle_progress">いまは送信していません</string>
     <string name="sending_preparing_progress">送信の準備中…</string>
     <string name="sending_close">閉じる</string>
     <string name="sending_close_background">画面を閉じる（送信は続きます）</string>
