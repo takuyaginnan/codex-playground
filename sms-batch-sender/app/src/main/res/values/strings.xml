@@ -112,4 +112,7 @@
 
     <string name="no_sms_support">この端末ではSMSを送信できない可能性があります</string>
     <string name="sms_send_error">送信を開始できませんでした：%1$s</string>
+    <string name="sms_divide_error">本文を送信できる形に分割できませんでした（%1$s）</string>
+    <string name="sms_divide_empty">本文を分割した結果が空になりました。本文の文字をご確認ください</string>
+    <string name="sms_default_sim_hint">SMSに使うSIMが決まっていないため、送信できないことがあります。\n端末の「設定」→「ネットワークとインターネット」→「SIM」→「SMSの優先SIM」で、使うSIMを選んでください。</string>
 </resources>

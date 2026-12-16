@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -28,11 +29,13 @@ import com.example.smsbatchsender.data.TemplateRenderer
 import com.example.smsbatchsender.data.TemplateStore
 import com.example.smsbatchsender.databinding.ActivitySendingBinding
 import com.example.smsbatchsender.util.PhoneUtil
+import com.example.smsbatchsender.util.SmsErrorFormatter
 
 /**
  * 実際に1件ずつ順番にSMSを送る画面。
  *
- * ・本文は divideMessage で分割し、sendMultipartTextMessage で送る（70文字超の日本語SMS対応）
+ * ・デュアルSIM端末でも送れるよう、既定のSMS用SIMに紐づけた SmsManager を使う
+ * ・本文は divideMessage で分割し、1通なら sendTextMessage、複数なら sendMultipartTextMessage で送る
  * ・1件送るごとに 1.5 秒あけて次の宛先へ進む（送信の詰まり・スパム判定対策）
  * ・送信結果は Sent の PendingIntent を BroadcastReceiver で受け取り、1件ずつ画面に反映する
  */
@@ -57,6 +60,9 @@ class SendingActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySendingBinding
     private lateinit var adapter: SendStatusAdapter
     private lateinit var smsManager: SmsManager
+
+    /** 送信に使うSIM。決まっていない（「毎回確認」など）と INVALID_SUBSCRIPTION_ID になる。 */
+    private var smsSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
 
     private val handler = Handler(Looper.getMainLooper())
     private val jobs = mutableListOf<Job>()
@@ -123,7 +129,15 @@ class SendingActivity : AppCompatActivity() {
             return
         }
 
-        smsManager = obtainSmsManager()
+        smsSubscriptionId = defaultSmsSubscriptionId()
+        smsManager = obtainSmsManager(smsSubscriptionId)
+        // SMSに使うSIMが決まっていない端末では、送信しても失敗するので先に案内を出す
+        binding.simHintText.visibility =
+            if (smsSubscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         adapter = SendStatusAdapter()
         binding.statusList.layoutManager = LinearLayoutManager(this)
@@ -150,13 +164,48 @@ class SendingActivity : AppCompatActivity() {
         handler.postDelayed({ sendNext() }, 400L)
     }
 
+    /** 既定のSMS用SIMのID。取得できなければ INVALID_SUBSCRIPTION_ID（権限は不要）。 */
     @Suppress("DEPRECATION")
-    private fun obtainSmsManager(): SmsManager =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            getSystemService(SmsManager::class.java)
+    private fun defaultSmsSubscriptionId(): Int = try {
+        SubscriptionManager.getDefaultSmsSubscriptionId()
+    } catch (e: Exception) {
+        SubscriptionManager.INVALID_SUBSCRIPTION_ID
+    }
+
+    /**
+     * デュアルSIM端末でも送信できる SmsManager を作る。
+     *
+     * getSystemService(SmsManager::class.java) だけでは既定の送信SIMが紐づかない端末があり、
+     * その場合 divideMessage や送信が失敗する。既定のSMS用SIMが分かるときは、
+     * そのSIMに紐づけた SmsManager を使う（createForSubscriptionId / getSmsManagerForSubscriptionId は権限不要）。
+     */
+    @Suppress("DEPRECATION")
+    private fun obtainSmsManager(subId: Int): SmsManager {
+        val hasDefaultSub = subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val base = getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+            if (hasDefaultSub) {
+                try {
+                    base.createForSubscriptionId(subId)
+                } catch (e: Exception) {
+                    // SIMに紐づけできない端末では、端末の既定のSmsManagerで送る
+                    base
+                }
+            } else {
+                base
+            }
         } else {
-            SmsManager.getDefault()
+            if (hasDefaultSub) {
+                try {
+                    SmsManager.getSmsManagerForSubscriptionId(subId)
+                } catch (e: Exception) {
+                    SmsManager.getDefault()
+                }
+            } else {
+                SmsManager.getDefault()
+            }
         }
+    }
 
     private fun loadJobs(): Boolean {
         val ids = intent.getStringArrayListExtra(EXTRA_IDS).orEmpty()
@@ -216,19 +265,23 @@ class SendingActivity : AppCompatActivity() {
         binding.progressText.text = getString(R.string.sending_progress, index + 1, jobs.size)
         binding.statusList.scrollToPosition(index)
 
-        val parts: List<String>? = try {
-            smsManager.divideMessage(job.body)
-        } catch (e: Exception) {
-            null
+        // 「本文が空です」は本文が本当に空のときだけ。分割の失敗を空と取り違えないようにする。
+        if (job.body.isBlank()) {
+            failAt(index, getString(R.string.preview_warn_empty))
+            return
         }
-        if (parts.isNullOrEmpty()) {
-            failedCount++
-            adapter.updateAt(
+
+        val parts: List<String> = try {
+            smsManager.divideMessage(job.body) ?: emptyList()
+        } catch (e: Exception) {
+            failAt(
                 index,
-                SendStatusAdapter.State.FAILED,
-                getString(R.string.preview_warn_empty)
+                getString(R.string.sms_divide_error, SmsErrorFormatter.fromException(e))
             )
-            advance()
+            return
+        }
+        if (parts.isEmpty()) {
+            failAt(index, getString(R.string.sms_divide_empty))
             return
         }
 
@@ -252,20 +305,35 @@ class SendingActivity : AppCompatActivity() {
         }
 
         try {
-            smsManager.sendMultipartTextMessage(job.phone, null, ArrayList(parts), sentIntents, null)
+            if (parts.size == 1) {
+                // 1通に収まる場合は sendTextMessage の方が安定する端末がある
+                smsManager.sendTextMessage(job.phone, null, parts[0], sentIntents[0], null)
+            } else {
+                smsManager.sendMultipartTextMessage(
+                    job.phone,
+                    null,
+                    ArrayList(parts),
+                    sentIntents,
+                    null
+                )
+            }
             lastSendAt = SystemClock.elapsedRealtime()
             handler.postDelayed(resultTimeout, RESULT_TIMEOUT_MS)
         } catch (e: Exception) {
             currentJobIndex = -1
             handler.removeCallbacks(resultTimeout)
-            failedCount++
-            adapter.updateAt(
+            failAt(
                 index,
-                SendStatusAdapter.State.FAILED,
-                getString(R.string.sms_send_error, e.message ?: "")
+                getString(R.string.sms_send_error, SmsErrorFormatter.fromException(e))
             )
-            advance()
         }
+    }
+
+    /** 1件を「送信失敗」にして理由を出し、次の宛先へ進む。 */
+    private fun failAt(position: Int, detail: String) {
+        failedCount++
+        adapter.updateAt(position, SendStatusAdapter.State.FAILED, detail)
+        advance()
     }
 
     /** 1件分の結果を画面に出し、1.5秒あけて次の宛先へ進む。 */

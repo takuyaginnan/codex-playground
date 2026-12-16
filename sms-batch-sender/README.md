@@ -23,7 +23,11 @@
    - 送信対象の宛先名・電話番号・差し込み後の本文を一覧で確認
    - 電話番号の形式、金額・本文の未入力、長文（分割送信）を注意表示
 4. **安全な連続送信**
-   - `SmsManager.divideMessage` + `sendMultipartTextMessage` で、70文字を超える日本語SMSも分割して送信
+   - デュアルSIM端末では、既定のSMS用SIM（`SubscriptionManager.getDefaultSmsSubscriptionId()`）に紐づけた `SmsManager` で送信
+     （`createForSubscriptionId` / `getSmsManagerForSubscriptionId`。追加の権限は不要）
+   - `SmsManager.divideMessage` で分割し、1通に収まる本文は `sendTextMessage`、70文字を超える日本語SMSは
+     `sendMultipartTextMessage` で送信
+   - 分割に失敗した場合は「本文が空です」と紛らわさず、原因（例外の種類と内容）をそのまま画面に出す
    - **1件送信するごとに約1.5秒あけて**次の宛先へ（送信の詰まり・スパム判定対策）
    - `Sent` の `PendingIntent` を `BroadcastReceiver`（`RECEIVER_NOT_EXPORTED`）で受け取り、**1件ずつの成功・失敗を画面にリアルタイム表示**
    - 結果が30秒届かない場合は「結果が届きませんでした」として次へ進み、止まらないようにしています
@@ -56,3 +60,6 @@ GitHub Actions（`.github/workflows/build-apk.yml`）でも同じコマンドで
 
 - SMSの送信には通信事業者との契約（SMS送信可能なプラン）が必要です。
 - 短時間に大量送信するとキャリア側で制限されることがあります。本アプリは既定で1件あたり約1.5秒の間隔を空けます。
+- **デュアルSIM端末で「SMSの優先SIM」が「毎回確認」になっていると、アプリから送信できません。**
+  「設定」＞「ネットワークとインターネット」＞「SIM」＞「SMSの優先SIM」で、SMSを送るSIMを選んでください
+  （この状態のときは送信画面の上部に案内が出ます）。

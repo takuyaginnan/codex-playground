@@ -35,6 +35,16 @@
             android:layout_marginTop="2dp"
             android:text="@string/sending_keep_open"
             android:textAppearance="@style/Text.SmsBatch.ScreenSubtitle" />
+
+        <TextView
+            android:id="@+id/simHintText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/sms_default_sim_hint"
+            android:textColor="@color/white"
+            android:textSize="15sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
