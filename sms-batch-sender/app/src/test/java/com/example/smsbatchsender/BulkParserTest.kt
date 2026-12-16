@@ -45,6 +45,7 @@ class BulkParserTest {
         assertEquals("09012345678", PhoneUtil.normalize("090-1234-5678"))
         assertEquals("09012345678", PhoneUtil.normalize("０９０１２３４５６７８"))
         assertEquals("09012345678", PhoneUtil.normalize("+81 90 1234 5678"))
+        assertEquals("09012345678", PhoneUtil.normalize("+81 (0)90-1234-5678"))
         assertEquals("0312345678", PhoneUtil.normalize("(03) 1234-5678"))
     }
 

@@ -43,6 +43,12 @@
     <string name="error_name_required">名前を入力してください</string>
     <string name="error_phone_invalid">電話番号を正しく入力してください（例：09012345678）</string>
     <string name="saved">保存しました</string>
+    <string name="contact_pick">📱 連絡先から読み込む</string>
+    <string name="contact_pick_hint">スマホの連絡先から名前と電話番号を選んで入れられます</string>
+    <string name="contact_loaded">連絡先から読み込みました。内容を確認してください</string>
+    <string name="contact_no_phone">この連絡先には電話番号がありませんでした。手で入力してください</string>
+    <string name="contact_load_error">連絡先を読み込めませんでした。手で入力してください</string>
+    <string name="contact_app_missing">連絡先アプリが見つかりませんでした。手で入力してください</string>
 
     <!-- まとめて登録 -->
     <string name="bulk_title">まとめて登録（テキスト貼付）</string>

@@ -19,7 +19,9 @@ object PhoneUtil {
         }
         var value = builder.toString()
         if (value.startsWith("+81")) {
-            value = "0" + value.substring(3)
+            val rest = value.substring(3)
+            // "+81 (0)90..." のように 0 が残っている連絡先データも 0 始まりに揃える
+            value = if (rest.startsWith("0")) rest else "0" + rest
         }
         return value
     }
