@@ -29,6 +29,7 @@ import com.example.smsbatchsender.data.TemplateRenderer
 import com.example.smsbatchsender.data.TemplateStore
 import com.example.smsbatchsender.databinding.ActivitySendingBinding
 import com.example.smsbatchsender.util.PhoneUtil
+import com.example.smsbatchsender.util.SentIntentUri
 import com.example.smsbatchsender.util.SmsDivider
 import com.example.smsbatchsender.util.SmsErrorFormatter
 
@@ -46,7 +47,6 @@ class SendingActivity : AppCompatActivity() {
         const val EXTRA_IDS = "extra_ids"
 
         private const val ACTION_SMS_SENT = "com.example.smsbatchsender.action.SMS_SENT"
-        private const val URI_BASE = "smsbatch://sent/"
         private const val INTERVAL_MS = 1500L
         private const val RESULT_TIMEOUT_MS = 30000L
         private const val REQUEST_CODE_STEP = 100
@@ -243,10 +243,16 @@ class SendingActivity : AppCompatActivity() {
 
     private fun registerSentReceiver() {
         if (receiverRegistered) return
+        // Intent 側（sendNext）でデータURI（smsbatch://sent/…）を付けているので、
+        // Filter 側にも同じスキームを必ず入れる。無いと IntentFilter は1件もマッチせず、
+        // 送信は成功しているのに「結果が届きませんでした」のタイムアウトになっていた。
+        val filter = IntentFilter(ACTION_SMS_SENT).apply {
+            addDataScheme(SentIntentUri.SCHEME)
+        }
         ContextCompat.registerReceiver(
             this,
             sentReceiver,
-            IntentFilter(ACTION_SMS_SENT),
+            filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         receiverRegistered = true
@@ -297,7 +303,7 @@ class SendingActivity : AppCompatActivity() {
             val requestCode = index * REQUEST_CODE_STEP + partIndex
             val intent = Intent(ACTION_SMS_SENT)
                 .setPackage(packageName)
-                .setData(Uri.parse(URI_BASE + requestCode))
+                .setData(Uri.parse(SentIntentUri.of(requestCode)))
             var flags = PendingIntent.FLAG_UPDATE_CURRENT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 flags = flags or PendingIntent.FLAG_MUTABLE

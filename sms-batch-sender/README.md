@@ -33,6 +33,11 @@
    - 分割に失敗した場合も「本文が空です」と紛らわさず、原因（例外の種類と内容）をそのまま画面に出す
    - **1件送信するごとに約1.5秒あけて**次の宛先へ（送信の詰まり・スパム判定対策）
    - `Sent` の `PendingIntent` を `BroadcastReceiver`（`RECEIVER_NOT_EXPORTED`）で受け取り、**1件ずつの成功・失敗を画面にリアルタイム表示**
+     - どの宛先・何番目の分割かは `PendingIntent` のデータURI（`smsbatch://sent/<requestCode>`）で渡し、
+       `IntentFilter` 側にも同じスキーム（`addDataScheme("smsbatch")`）を設定しています。
+       IntentFilter は Intent にデータURIがある場合、Filter 側にスキームが無いと1件もマッチしないため、
+       両方を `util/SentIntentUri.kt` の同じ定数から作っています（1.2まで、ここが食い違って
+       「結果が届きませんでした」になっていました）。
    - 結果が30秒届かない場合は「結果が届きませんでした」として次へ進み、止まらないようにしています
    - 送信中の画面はスリープしない（`FLAG_KEEP_SCREEN_ON`）
    - 戻るボタンでは「中止しますか？」の確認をはさむ
