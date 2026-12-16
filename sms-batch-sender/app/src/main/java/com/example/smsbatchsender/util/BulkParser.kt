@@ -43,8 +43,8 @@ object BulkParser {
                     cursor++
                     continue
                 }
-                if (token.all { it.isDigit() }) {
-                    amountBuilder.append(token)
+                if (token.all { it.isDigit() || it == ',' || it == '，' || it == ' ' }) {
+                    amountBuilder.append(token.filter { it.isDigit() })
                     cursor++
                 } else {
                     break
