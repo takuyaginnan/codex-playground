@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -17,6 +18,7 @@ import com.example.smsbatchsender.data.Recipient
 import com.example.smsbatchsender.data.RecipientStore
 import com.example.smsbatchsender.databinding.ActivityMainBinding
 import com.example.smsbatchsender.databinding.DialogBulkImportBinding
+import com.example.smsbatchsender.send.SmsSendState
 import com.example.smsbatchsender.util.BulkParser
 import com.example.smsbatchsender.util.PhoneUtil
 
@@ -32,16 +34,28 @@ class MainActivity : AppCompatActivity() {
     private val recipients = mutableListOf<Recipient>()
     private var pendingOpenPreview = false
 
+    private val sendStateListener = object : SmsSendState.Listener {
+        override fun onSendStateChanged() {
+            updateSendingBanner()
+        }
+    }
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             // 端末の返答に無い項目は、今の許可状態で判断する
             val smsGranted = result[Manifest.permission.SEND_SMS] ?: hasSmsPermission()
             val phoneGranted = result[Manifest.permission.READ_PHONE_STATE] ?: hasPhonePermission()
+            // 通知は「送信中の進み具合を出す」ためだけのもの。拒否されても送信は止めない。
+            val notificationDenied = wantsNotificationPermission() &&
+                !(result[Manifest.permission.POST_NOTIFICATIONS] ?: hasNotificationPermission())
 
             if (smsGranted) {
                 toast(getString(R.string.permission_granted))
                 if (!phoneGranted) {
                     toast(getString(R.string.permission_read_phone_skipped))
+                }
+                if (notificationDenied) {
+                    toast(getString(R.string.permission_notification_denied))
                 }
                 if (pendingOpenPreview) {
                     pendingOpenPreview = false
@@ -81,6 +95,9 @@ class MainActivity : AppCompatActivity() {
         binding.previewButton.setOnClickListener { requestPreview() }
         binding.selectAllButton.setOnClickListener { setAllSelected(true) }
         binding.clearAllButton.setOnClickListener { setAllSelected(false) }
+        binding.sendingBannerButton.setOnClickListener {
+            startActivity(Intent(this, SendingActivity::class.java))
+        }
 
         askPermissionOnFirstLaunch()
     }
@@ -88,6 +105,29 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         reload()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SmsSendState.addListener(sendStateListener)
+        updateSendingBanner()
+    }
+
+    override fun onStop() {
+        SmsSendState.removeListener(sendStateListener)
+        super.onStop()
+    }
+
+    /** 送信中なら、一覧の上に「送信中です（1/5件）▶ 画面を開く」を出す。 */
+    private fun updateSendingBanner() {
+        if (!::binding.isInitialized) return
+        val running = SmsSendState.isRunning
+        binding.sendingBannerButton.visibility = if (running) View.VISIBLE else View.GONE
+        if (running) {
+            val current = SmsSendState.currentNumber.coerceAtLeast(1)
+            binding.sendingBannerButton.text =
+                getString(R.string.sending_banner, current, SmsSendState.total)
+        }
     }
 
     private fun reload() {
@@ -187,11 +227,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** SMSの送信と、SIM情報を見る権限（電話）をまとめて要求する。 */
+    /** SMSの送信と、SIM情報を見る権限（電話）、通知（進み具合の表示）をまとめて要求する。 */
     private fun requestPermissions() {
-        permissionLauncher.launch(
-            arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE)
-        )
+        permissionLauncher.launch(permissionList())
+    }
+
+    /** 通知の権限は Android 13（API 33）以上でだけ聞く。 */
+    private fun wantsNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission()
+
+    private fun permissionList(): Array<String> {
+        val list = mutableListOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE)
+        if (wantsNotificationPermission()) list.add(Manifest.permission.POST_NOTIFICATIONS)
+        return list.toTypedArray()
     }
 
     private fun openPreview() {
@@ -238,6 +287,13 @@ class MainActivity : AppCompatActivity() {
     private fun hasPhonePermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

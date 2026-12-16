@@ -6,6 +6,14 @@
          これが無いと SecurityException: getGroupIdLevel1 で送信できないため追加 -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
+    <!-- v1.4: 送信を Foreground Service で続けるための権限 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 送信中の進み具合を通知バーに出す（Android 13以上。拒否されても送信はできる） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 画面が消えても1.5秒間隔の送信が止まらないようにする -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
@@ -44,6 +52,12 @@
             android:name=".SendingActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <!-- v1.4: 送信の実処理。画面を閉じても動き続ける -->
+        <service
+            android:name=".SmsSendService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

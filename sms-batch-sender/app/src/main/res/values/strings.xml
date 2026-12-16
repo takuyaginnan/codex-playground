@@ -77,23 +77,32 @@
     <string name="preview_none">送信対象の宛先がありません。一覧のチェックを入れてください。</string>
     <string name="preview_send">この内容で送信する</string>
     <string name="preview_confirm_title">送信しますか？</string>
-    <string name="preview_confirm_body">%1$d 件に順番に送信します。送信は1件ずつ約2秒おきに行われます。途中で止められません。</string>
+    <string name="preview_confirm_body">%1$d 件に順番に送信します。送信は1件ずつ約1.5秒おきに行われ、画面を閉じても続きます。途中で止めることもできます。</string>
     <string name="preview_warn_amount">金額が未入力です</string>
     <string name="preview_warn_phone">電話番号が正しくない可能性があります</string>
     <string name="preview_warn_long">本文が長いため、複数のSMSに分割されます</string>
     <string name="preview_warn_empty">本文が空です</string>
+    <string name="sending_in_progress_wait">いま送信中です。完了してからもう一度お試しください。</string>
 
     <!-- 送信中 -->
     <string name="sending_title">送信中</string>
-    <string name="sending_keep_open">画面を閉じずにお待ちください</string>
+    <string name="sending_keep_open">画面を消しても、別のアプリに切り替えても送信は続きます</string>
     <string name="sending_progress">%1$d / %2$d 件を送信中…</string>
     <string name="sending_done_progress">完了：成功 %1$d 件／失敗 %2$d 件</string>
+    <string name="sending_idle_progress">送信していません</string>
+    <string name="sending_preparing_progress">送信の準備中…</string>
     <string name="sending_close">閉じる</string>
+    <string name="sending_close_background">画面を閉じる（送信は続きます）</string>
+    <string name="sending_stop_button">中止する</string>
     <string name="sending_stop_title">送信を中止しますか？</string>
     <string name="sending_stop_body">まだ送っていない宛先には送信されません。送信済みの分は取り消せません。</string>
     <string name="sending_stop_yes">中止する</string>
     <string name="sending_stop_no">続ける</string>
     <string name="sending_stopped_progress">中止しました：成功 %1$d 件／失敗 %2$d 件</string>
+    <string name="sending_leave_title">送信中です</string>
+    <string name="sending_leave_body">画面を閉じても、送信は裏で最後まで続きます。進み具合は上の通知バーで確認できます。アプリを開き直せば、またこの画面で見られます。</string>
+    <string name="sending_leave_ok">画面を閉じる</string>
+    <string name="sending_banner">送信中です（%1$d / %2$d 件）▶ 画面を開く</string>
 
     <string name="state_waiting">待機中</string>
     <string name="state_sending">送信中…</string>
@@ -101,9 +110,23 @@
     <string name="state_fail">送信失敗</string>
     <string name="state_timeout">結果が届きませんでした</string>
 
+    <!-- 通知（送信中の進み具合） -->
+    <string name="notif_channel_name">SMS送信の進み具合</string>
+    <string name="notif_channel_desc">SMSをまとめて送っている間の進み具合を表示します</string>
+    <string name="notif_preparing_title">SMSを送信しています</string>
+    <string name="notif_preparing_text">送信の準備中…</string>
+    <string name="notif_sending_title">SMSを送信中（%1$d/%2$d件）</string>
+    <string name="notif_sending_text">%1$d / %2$d 件目を処理中（成功 %3$d 件・失敗 %4$d 件）</string>
+    <string name="notif_done_title">SMSの送信が完了しました</string>
+    <string name="notif_stopped_title">SMSの送信を中止しました</string>
+    <string name="notif_result_text">成功 %1$d 件／失敗 %2$d 件</string>
+    <string name="notif_stop_action">中止</string>
+
     <!-- 権限 -->
     <string name="permission_title">権限の許可が必要です</string>
-    <string name="permission_body">このアプリでSMSを送るには、SMSの送信と、お使いのSIM情報を確認する権限（電話）の許可が必要です。\n次の画面で「許可」を選んでください。</string>
+    <string name="permission_body">このアプリでSMSを送るには、SMSの送信と、お使いのSIM情報を確認する権限（電話）の許可が必要です。\n次の画面で「許可」を選んでください。\n\nあわせて「通知」も聞かれます。通知は、送信中の進み具合を通知バーに出すために使います。許可しなくてもSMSは送れます。</string>
+    <string name="permission_notification_denied">通知は許可されませんでした。SMSの送信はそのまま行われますが、送信中の進み具合は通知バーに出ません。</string>
+    <string name="permission_notification_denied_short">通知が許可されていないため、送信中の進み具合は通知バーに出ません（送信はそのまま続きます）</string>
     <string name="permission_allow">許可する</string>
     <string name="permission_granted">SMSの送信が許可されました</string>
     <string name="permission_denied">SMSの送信が許可されませんでした。許可しないとSMSを送れません。\n設定アプリの「アプリ」→「SMSまとめて送信」→「権限」から許可できます。</string>

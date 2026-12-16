@@ -6,34 +6,19 @@ import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.example.smsbatchsender.databinding.ItemSendStatusBinding
+import com.example.smsbatchsender.send.SmsSendState
 
 /**
  * 送信状況の一覧（1件ずつの結果をリアルタイム表示）。
+ * 表示する内容は SmsSendState が持ち、ここは描画だけを担当する。
  */
 class SendStatusAdapter : RecyclerView.Adapter<SendStatusAdapter.Holder>() {
 
-    enum class State { WAITING, SENDING, OK, FAILED, TIMEOUT }
+    private var items: List<SmsSendState.Item> = emptyList()
 
-    data class StatusItem(
-        val name: String,
-        val phone: String,
-        var state: State = State.WAITING,
-        var detail: String = ""
-    )
-
-    private val items = mutableListOf<StatusItem>()
-
-    fun submitAll(list: List<StatusItem>) {
-        items.clear()
-        items.addAll(list)
+    fun submit(list: List<SmsSendState.Item>) {
+        items = list
         notifyDataSetChanged()
-    }
-
-    fun updateAt(position: Int, state: State, detail: String) {
-        if (position !in items.indices) return
-        items[position].state = state
-        items[position].detail = detail
-        notifyItemChanged(position)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
@@ -53,23 +38,23 @@ class SendStatusAdapter : RecyclerView.Adapter<SendStatusAdapter.Holder>() {
         val labelRes: Int
         val colorRes: Int
         when (item.state) {
-            State.WAITING -> {
+            SmsSendState.ItemState.WAITING -> {
                 labelRes = R.string.state_waiting
                 colorRes = R.color.state_waiting
             }
-            State.SENDING -> {
+            SmsSendState.ItemState.SENDING -> {
                 labelRes = R.string.state_sending
                 colorRes = R.color.state_sending
             }
-            State.OK -> {
+            SmsSendState.ItemState.OK -> {
                 labelRes = R.string.state_ok
                 colorRes = R.color.state_ok
             }
-            State.FAILED -> {
+            SmsSendState.ItemState.FAILED -> {
                 labelRes = R.string.state_fail
                 colorRes = R.color.state_fail
             }
-            State.TIMEOUT -> {
+            SmsSendState.ItemState.TIMEOUT -> {
                 labelRes = R.string.state_timeout
                 colorRes = R.color.state_waiting
             }

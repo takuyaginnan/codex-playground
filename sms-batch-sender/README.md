@@ -39,8 +39,15 @@
        両方を `util/SentIntentUri.kt` の同じ定数から作っています（1.2まで、ここが食い違って
        「結果が届きませんでした」になっていました）。
    - 結果が30秒届かない場合は「結果が届きませんでした」として次へ進み、止まらないようにしています
-   - 送信中の画面はスリープしない（`FLAG_KEEP_SCREEN_ON`）
-   - 戻るボタンでは「中止しますか？」の確認をはさむ
+   - 戻るボタン・画面の「中止する」ボタンでは「中止しますか？」の確認をはさむ（停止の指示は Service へ送る）
+5. **画面を消しても送りきる（v1.4〜 / Foreground Service）**
+   - 送信の実処理は `SmsSendService`（Foreground Service / `foregroundServiceType="dataSync"`）が持つため、
+     電源ボタンで画面を消したり、別のアプリに切り替えたりしても最後まで送信を続けます
+   - 送信中は通知バーに「SMSを送信中（1/5件）」と進み具合を表示（通知から「中止」も可能）
+   - `PARTIAL_WAKE_LOCK`（残り件数から見積もったタイムアウト付き・終了/中止/破棄で必ず解放）で、
+     画面が消えても1.5秒間隔が止まらないようにしています
+   - 進み具合は `send/SmsSendState`（アプリ内で1つだけの状態）に保持。画面を閉じても送信は続き、
+     アプリを開き直すとメイン画面の「送信中です（1/5件）▶ 画面を開く」から現在の進み具合・結果を見られます
 
 ## 権限
 
@@ -50,7 +57,18 @@
     メーカー独自実装で `TelephonyManager.getGroupIdLevel1()` を呼ぶ端末があり、権限が無いと
     `SecurityException: getGroupIdLevel1` で本文の分割に失敗します。
   - この権限を許可しなくても、`SmsDivider` の分割で送信できます（許可されなかった場合はその旨を画面に出します）。
+- Android 13（API 33）以上では、同じタイミングで `POST_NOTIFICATIONS`（通知）も要求します。
+  これは送信中の進み具合を通知バーに出すためだけのもので、**拒否されてもSMSの送信はそのまま行えます**
+  （通知が出ないだけです）。
+- 送信を裏で続けるために `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` / `WAKE_LOCK` を使用します。
 - 連絡先の読み込みはAndroid標準の連絡先ピッカー（`ACTION_PICK`）経由のため、`READ_CONTACTS` 権限は追加していません（選んだ1件の名前と電話番号だけを読み取ります）。
+
+## 構成（主なファイル）
+
+- `SmsSendService.kt` … 送信本体（Foreground Service）。送信ループ・通知・WakeLock・停止処理
+- `send/SmsSendState.kt` … 送信の進み具合を画面と Service で共有する状態（Activity が閉じても残る）
+- `SendingActivity.kt` … 進み具合の表示、中止の確認、画面を閉じても続くことの案内
+- `PreviewActivity.kt` / `MainActivity.kt` … 送信前確認／宛先一覧（送信中は上部に「画面を開く」バナー）
 
 ## ビルド
 
