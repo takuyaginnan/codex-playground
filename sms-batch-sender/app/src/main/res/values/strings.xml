@@ -102,13 +102,15 @@
     <string name="state_timeout">結果が届きませんでした</string>
 
     <!-- 権限 -->
-    <string name="permission_title">SMSの送信許可が必要です</string>
-    <string name="permission_body">このアプリでSMSを送るには、次の画面で「許可」を選んでください。</string>
+    <string name="permission_title">権限の許可が必要です</string>
+    <string name="permission_body">このアプリでSMSを送るには、SMSの送信と、お使いのSIM情報を確認する権限（電話）の許可が必要です。\n次の画面で「許可」を選んでください。</string>
     <string name="permission_allow">許可する</string>
     <string name="permission_granted">SMSの送信が許可されました</string>
-    <string name="permission_denied">許可されませんでした。設定アプリの「アプリ」→「SMSまとめて送信」→「権限」から許可できます。</string>
+    <string name="permission_denied">SMSの送信が許可されませんでした。許可しないとSMSを送れません。\n設定アプリの「アプリ」→「SMSまとめて送信」→「権限」から許可できます。</string>
     <string name="permission_settings">設定を開く</string>
     <string name="permission_needed_short">SMSの送信が許可されていません</string>
+    <string name="permission_read_phone_skipped">電話（SIM情報）の権限は許可されませんでした。予備の分割方法で送信します。</string>
+    <string name="permission_phone_denied_short">電話（SIM情報）の権限が未許可のため、予備の分割方法で送信します</string>
 
     <string name="no_sms_support">この端末ではSMSを送信できない可能性があります</string>
     <string name="sms_send_error">送信を開始できませんでした：%1$s</string>

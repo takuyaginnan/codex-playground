@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- 本文の分割（SmsManager.divideMessage）が内部でSIM情報を参照する端末があり、
+         これが無いと SecurityException: getGroupIdLevel1 で送信できないため追加 -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <uses-feature
         android:name="android.hardware.telephony"

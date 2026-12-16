@@ -27,7 +27,10 @@
      （`createForSubscriptionId` / `getSmsManagerForSubscriptionId`。追加の権限は不要）
    - `SmsManager.divideMessage` で分割し、1通に収まる本文は `sendTextMessage`、70文字を超える日本語SMSは
      `sendMultipartTextMessage` で送信
-   - 分割に失敗した場合は「本文が空です」と紛らわさず、原因（例外の種類と内容）をそのまま画面に出す
+   - `divideMessage` が端末側の事情で使えない場合（後述の `SecurityException: getGroupIdLevel1` など）は、
+     アプリ内の分割処理 `SmsDivider`（GSM 7ビット 160/153文字、それ以外 70/67文字、拡張文字は2文字分、
+     絵文字のサロゲートペアは切らない）で分割して送信を続ける
+   - 分割に失敗した場合も「本文が空です」と紛らわさず、原因（例外の種類と内容）をそのまま画面に出す
    - **1件送信するごとに約1.5秒あけて**次の宛先へ（送信の詰まり・スパム判定対策）
    - `Sent` の `PendingIntent` を `BroadcastReceiver`（`RECEIVER_NOT_EXPORTED`）で受け取り、**1件ずつの成功・失敗を画面にリアルタイム表示**
    - 結果が30秒届かない場合は「結果が届きませんでした」として次へ進み、止まらないようにしています
@@ -36,7 +39,12 @@
 
 ## 権限
 
-- `android.permission.SEND_SMS` のみ。初回起動時に実行時パーミッションを要求します。
+- `android.permission.SEND_SMS` と `android.permission.READ_PHONE_STATE`。初回起動時に
+  `RequestMultiplePermissions` でまとめて要求します。
+  - `READ_PHONE_STATE` が必要な理由: `SmsMessage.fragmentText()`（`SmsManager.divideMessage` の内部）が
+    メーカー独自実装で `TelephonyManager.getGroupIdLevel1()` を呼ぶ端末があり、権限が無いと
+    `SecurityException: getGroupIdLevel1` で本文の分割に失敗します。
+  - この権限を許可しなくても、`SmsDivider` の分割で送信できます（許可されなかった場合はその旨を画面に出します）。
 - 連絡先の読み込みはAndroid標準の連絡先ピッカー（`ACTION_PICK`）経由のため、`READ_CONTACTS` 権限は追加していません（選んだ1件の名前と電話番号だけを読み取ります）。
 
 ## ビルド

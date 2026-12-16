@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -28,8 +29,21 @@ class PreviewActivity : AppCompatActivity() {
     private var pendingSend = false
 
     private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            // 端末の返答に無い項目は、今の許可状態で判断する
+            val smsGranted = result[Manifest.permission.SEND_SMS] ?: hasPermission(Manifest.permission.SEND_SMS)
+            val phoneGranted = result[Manifest.permission.READ_PHONE_STATE]
+                ?: hasPermission(Manifest.permission.READ_PHONE_STATE)
+
+            if (smsGranted) {
+                // 電話（SIM情報）が未許可でも、予備の分割方法で送信できるので止めない
+                if (!phoneGranted) {
+                    Toast.makeText(
+                        this,
+                        R.string.permission_read_phone_skipped,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 if (pendingSend) {
                     pendingSend = false
                     confirmAndSend()
@@ -105,22 +119,27 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun requestSend() {
         if (items.isEmpty()) return
-        if (hasSmsPermission()) {
+        if (hasSendPermissions()) {
             confirmAndSend()
         } else {
             pendingSend = true
             AlertDialog.Builder(this)
                 .setTitle(R.string.permission_title)
                 .setMessage(R.string.permission_body)
-                .setPositiveButton(R.string.permission_allow) { _, _ ->
-                    permissionLauncher.launch(Manifest.permission.SEND_SMS)
-                }
+                .setPositiveButton(R.string.permission_allow) { _, _ -> requestPermissions() }
                 .setNegativeButton(R.string.cancel) { _, _ ->
                     pendingSend = false
                     binding.sendButton.isEnabled = true
                 }
                 .show()
         }
+    }
+
+    /** SMSの送信と、SIM情報を見る権限（電話）をまとめて要求する。 */
+    private fun requestPermissions() {
+        permissionLauncher.launch(
+            arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE)
+        )
     }
 
     private fun confirmAndSend() {
@@ -144,7 +163,13 @@ class PreviewActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun hasSmsPermission(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) ==
-            PackageManager.PERMISSION_GRANTED
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasSmsPermission(): Boolean = hasPermission(Manifest.permission.SEND_SMS)
+
+    private fun hasPhonePermission(): Boolean =
+        hasPermission(Manifest.permission.READ_PHONE_STATE)
+
+    private fun hasSendPermissions(): Boolean = hasSmsPermission() && hasPhonePermission()
 }

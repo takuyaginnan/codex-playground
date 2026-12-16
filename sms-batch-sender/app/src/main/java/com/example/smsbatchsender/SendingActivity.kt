@@ -29,6 +29,7 @@ import com.example.smsbatchsender.data.TemplateRenderer
 import com.example.smsbatchsender.data.TemplateStore
 import com.example.smsbatchsender.databinding.ActivitySendingBinding
 import com.example.smsbatchsender.util.PhoneUtil
+import com.example.smsbatchsender.util.SmsDivider
 import com.example.smsbatchsender.util.SmsErrorFormatter
 
 /**
@@ -127,6 +128,14 @@ class SendingActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.permission_needed_short, Toast.LENGTH_LONG).show()
             finish()
             return
+        }
+
+        // 電話（SIM情報）の権限が無いと divideMessage が SecurityException で落ちる端末がある。
+        // その場合はアプリ側の分割で送るので、ここでは止めずに一言だけ出す。
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(this, R.string.permission_phone_denied_short, Toast.LENGTH_LONG).show()
         }
 
         smsSubscriptionId = defaultSmsSubscriptionId()
@@ -271,15 +280,7 @@ class SendingActivity : AppCompatActivity() {
             return
         }
 
-        val parts: List<String> = try {
-            smsManager.divideMessage(job.body) ?: emptyList()
-        } catch (e: Exception) {
-            failAt(
-                index,
-                getString(R.string.sms_divide_error, SmsErrorFormatter.fromException(e))
-            )
-            return
-        }
+        val parts: List<String> = divideBody(job.body)
         if (parts.isEmpty()) {
             failAt(index, getString(R.string.sms_divide_empty))
             return
@@ -327,6 +328,22 @@ class SendingActivity : AppCompatActivity() {
                 getString(R.string.sms_send_error, SmsErrorFormatter.fromException(e))
             )
         }
+    }
+
+    /**
+     * 本文を送れる形に分割する。
+     *
+     * まず端末の divideMessage を試し、SecurityException（getGroupIdLevel1 など）や
+     * 空の結果で使えなかったときは、SmsDivider の分割で送信を続ける（エラーで止めない）。
+     */
+    private fun divideBody(body: String): List<String> {
+        val fromSystem: List<String>? = try {
+            smsManager.divideMessage(body)
+        } catch (e: Exception) {
+            null
+        }
+        if (!fromSystem.isNullOrEmpty()) return fromSystem
+        return SmsDivider.divide(body)
     }
 
     /** 1件を「送信失敗」にして理由を出し、次の宛先へ進む。 */

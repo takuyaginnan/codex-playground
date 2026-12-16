@@ -33,9 +33,16 @@ class MainActivity : AppCompatActivity() {
     private var pendingOpenPreview = false
 
     private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            // 端末の返答に無い項目は、今の許可状態で判断する
+            val smsGranted = result[Manifest.permission.SEND_SMS] ?: hasSmsPermission()
+            val phoneGranted = result[Manifest.permission.READ_PHONE_STATE] ?: hasPhonePermission()
+
+            if (smsGranted) {
                 toast(getString(R.string.permission_granted))
+                if (!phoneGranted) {
+                    toast(getString(R.string.permission_read_phone_skipped))
+                }
                 if (pendingOpenPreview) {
                     pendingOpenPreview = false
                     openPreview()
@@ -174,12 +181,17 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle(R.string.permission_title)
                 .setMessage(R.string.permission_body)
-                .setPositiveButton(R.string.permission_allow) { _, _ ->
-                    permissionLauncher.launch(Manifest.permission.SEND_SMS)
-                }
+                .setPositiveButton(R.string.permission_allow) { _, _ -> requestPermissions() }
                 .setNegativeButton(R.string.cancel) { _, _ -> pendingOpenPreview = false }
                 .show()
         }
+    }
+
+    /** SMSの送信と、SIM情報を見る権限（電話）をまとめて要求する。 */
+    private fun requestPermissions() {
+        permissionLauncher.launch(
+            arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE)
+        )
     }
 
     private fun openPreview() {
@@ -191,7 +203,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askPermissionOnFirstLaunch() {
-        if (hasSmsPermission()) return
+        if (hasSmsPermission() && hasPhonePermission()) return
         val prefs = getSharedPreferences(RecipientStore.PREF_NAME, MODE_PRIVATE)
         if (prefs.getBoolean(KEY_PERMISSION_PROMPTED, false)) return
         prefs.edit().putBoolean(KEY_PERMISSION_PROMPTED, true).apply()
@@ -199,9 +211,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.permission_title)
             .setMessage(R.string.permission_body)
-            .setPositiveButton(R.string.permission_allow) { _, _ ->
-                permissionLauncher.launch(Manifest.permission.SEND_SMS)
-            }
+            .setPositiveButton(R.string.permission_allow) { _, _ -> requestPermissions() }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
@@ -223,6 +233,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun hasSmsPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun hasPhonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
 
     private fun toast(message: String) {
