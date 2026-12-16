@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingLeft="20dp"
+    android:paddingTop="8dp"
+    android:paddingRight="20dp"
+    android:paddingBottom="4dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:lineSpacingExtra="4dp"
+        android:text="@string/bulk_guide"
+        android:textSize="16sp"
+        android:textColor="@color/text_main" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@color/green_100"
+        android:lineSpacingExtra="4dp"
+        android:padding="10dp"
+        android:text="@string/bulk_example"
+        android:textColor="@color/green_900"
+        android:textSize="15sp" />
+
+    <EditText
+        android:id="@+id/bulkInput"
+        style="@style/Widget.SmsBatch.EditText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="top|start"
+        android:hint="@string/bulk_hint"
+        android:importantForAutofill="no"
+        android:inputType="textMultiLine"
+        android:minLines="6"
+        android:maxLines="10"
+        android:textSize="18sp" />
+</LinearLayout>

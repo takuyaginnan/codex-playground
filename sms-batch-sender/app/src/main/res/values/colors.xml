@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFF</color>
+    <color name="bg">#F4F6F5</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="green_900">#124B33</color>
+    <color name="green_700">#1B6B4A</color>
+    <color name="green_500">#2E8B62</color>
+    <color name="green_100">#DCEFE5</color>
+    <color name="text_main">#1A1A1A</color>
+    <color name="text_sub">#5A5A5A</color>
+    <color name="line">#DADEDB</color>
+    <color name="state_waiting">#767676</color>
+    <color name="state_sending">#1656A8</color>
+    <color name="state_ok">#1B6B4A</color>
+    <color name="state_fail">#B3261E</color>
+    <color name="warn_bg">#FFF3E0</color>
+    <color name="warn_text">#8A4B00</color>
+</resources>

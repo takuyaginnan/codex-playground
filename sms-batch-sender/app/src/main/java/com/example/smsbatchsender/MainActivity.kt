@@ -1,0 +1,235 @@
+package com.example.smsbatchsender
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.smsbatchsender.data.Recipient
+import com.example.smsbatchsender.data.RecipientStore
+import com.example.smsbatchsender.databinding.ActivityMainBinding
+import com.example.smsbatchsender.databinding.DialogBulkImportBinding
+import com.example.smsbatchsender.util.BulkParser
+import com.example.smsbatchsender.util.PhoneUtil
+
+/**
+ * 宛先リストの画面。追加・編集・削除・まとめて登録・テンプレート編集・プレビューへの入口。
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var store: RecipientStore
+    private lateinit var adapter: RecipientAdapter
+
+    private val recipients = mutableListOf<Recipient>()
+    private var pendingOpenPreview = false
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                toast(getString(R.string.permission_granted))
+                if (pendingOpenPreview) {
+                    pendingOpenPreview = false
+                    openPreview()
+                }
+            } else {
+                pendingOpenPreview = false
+                showPermissionSettingsDialog()
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        store = RecipientStore(this)
+
+        adapter = RecipientAdapter(
+            onCheckedChange = { recipient, checked ->
+                recipient.selected = checked
+                store.save(recipients)
+                updateCount()
+            },
+            onEdit = { recipient -> openEdit(recipient.id) },
+            onDelete = { recipient -> confirmDelete(recipient) }
+        )
+
+        binding.recipientList.layoutManager = LinearLayoutManager(this)
+        binding.recipientList.adapter = adapter
+
+        binding.addButton.setOnClickListener { openEdit(null) }
+        binding.bulkButton.setOnClickListener { showBulkDialog() }
+        binding.templateButton.setOnClickListener {
+            startActivity(Intent(this, TemplateActivity::class.java))
+        }
+        binding.previewButton.setOnClickListener { requestPreview() }
+        binding.selectAllButton.setOnClickListener { setAllSelected(true) }
+        binding.clearAllButton.setOnClickListener { setAllSelected(false) }
+
+        askPermissionOnFirstLaunch()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reload()
+    }
+
+    private fun reload() {
+        recipients.clear()
+        recipients.addAll(store.load())
+        adapter.submit(recipients)
+        updateCount()
+    }
+
+    private fun updateCount() {
+        binding.countText.text =
+            getString(R.string.count_format, recipients.size, recipients.count { it.selected })
+        binding.emptyText.visibility = if (recipients.isEmpty()) View.VISIBLE else View.GONE
+        binding.previewButton.isEnabled = recipients.any { it.selected }
+    }
+
+    private fun setAllSelected(selected: Boolean) {
+        for (recipient in recipients) recipient.selected = selected
+        store.save(recipients)
+        adapter.submit(recipients)
+        updateCount()
+    }
+
+    private fun openEdit(id: String?) {
+        val intent = Intent(this, RecipientEditActivity::class.java)
+        if (id != null) intent.putExtra(RecipientEditActivity.EXTRA_ID, id)
+        startActivity(intent)
+    }
+
+    private fun confirmDelete(recipient: Recipient) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.delete_confirm_title)
+            .setMessage(
+                getString(
+                    R.string.delete_confirm_body,
+                    recipient.name,
+                    PhoneUtil.format(recipient.phone)
+                )
+            )
+            .setPositiveButton(R.string.delete) { _, _ ->
+                store.remove(recipient.id)
+                reload()
+                toast(getString(R.string.deleted))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showBulkDialog() {
+        val dialogBinding = DialogBulkImportBinding.inflate(layoutInflater)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.bulk_title)
+            .setView(dialogBinding.root)
+            .setPositiveButton(R.string.bulk_add_action, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val text = dialogBinding.bulkInput.text?.toString().orEmpty()
+                val result = BulkParser.parse(text)
+                if (result.recipients.isEmpty()) {
+                    toast(getString(R.string.bulk_nothing))
+                    return@setOnClickListener
+                }
+                val list = store.load()
+                list.addAll(result.recipients)
+                store.save(list)
+                reload()
+                if (result.skipped > 0) {
+                    toast(getString(R.string.bulk_result, result.recipients.size, result.skipped))
+                } else {
+                    toast(getString(R.string.bulk_result_ok, result.recipients.size))
+                }
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun requestPreview() {
+        val selectedCount = recipients.count { it.selected }
+        if (selectedCount == 0) {
+            toast(getString(R.string.preview_none))
+            return
+        }
+        if (hasSmsPermission()) {
+            openPreview()
+        } else {
+            pendingOpenPreview = true
+            AlertDialog.Builder(this)
+                .setTitle(R.string.permission_title)
+                .setMessage(R.string.permission_body)
+                .setPositiveButton(R.string.permission_allow) { _, _ ->
+                    permissionLauncher.launch(Manifest.permission.SEND_SMS)
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingOpenPreview = false }
+                .show()
+        }
+    }
+
+    private fun openPreview() {
+        if (!hasSmsPermission()) {
+            showPermissionSettingsDialog()
+            return
+        }
+        startActivity(Intent(this, PreviewActivity::class.java))
+    }
+
+    private fun askPermissionOnFirstLaunch() {
+        if (hasSmsPermission()) return
+        val prefs = getSharedPreferences(RecipientStore.PREF_NAME, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_PERMISSION_PROMPTED, false)) return
+        prefs.edit().putBoolean(KEY_PERMISSION_PROMPTED, true).apply()
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.permission_title)
+            .setMessage(R.string.permission_body)
+            .setPositiveButton(R.string.permission_allow) { _, _ ->
+                permissionLauncher.launch(Manifest.permission.SEND_SMS)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showPermissionSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.permission_title)
+            .setMessage(R.string.permission_denied)
+            .setPositiveButton(R.string.permission_settings) { _, _ ->
+                val intent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)
+                )
+                startActivity(intent)
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun hasSmsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private const val KEY_PERMISSION_PROMPTED = "permission_prompted"
+    }
+}

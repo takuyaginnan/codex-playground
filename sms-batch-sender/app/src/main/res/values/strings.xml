@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SMSまとめて送信</string>
+    <string name="app_subtitle">宛先を選んで、1件ずつ順番に送信します</string>
+
+    <string name="count_format">登録 %1$d 件／送信対象 %2$d 件</string>
+    <string name="empty_hint">まだ宛先がありません。\n「＋ 宛先を追加」で1件ずつ、\n「まとめて登録」でまとめて登録できます。</string>
+
+    <string name="add_recipient">＋ 宛先を追加</string>
+    <string name="bulk_register">まとめて登録</string>
+    <string name="edit_template">テンプレートを編集</string>
+    <string name="preview_and_send">プレビューして送信</string>
+
+    <string name="back">戻る</string>
+    <string name="cancel">キャンセル</string>
+    <string name="save">保存する</string>
+    <string name="delete">削除</string>
+    <string name="edit">編集</string>
+    <string name="close">閉じる</string>
+    <string name="ok">OK</string>
+
+    <!-- 宛先リスト -->
+    <string name="amount_blank">金額：未入力</string>
+    <string name="amount_format">金額：%1$s円</string>
+    <string name="delete_confirm_title">この宛先を削除しますか？</string>
+    <string name="delete_confirm_body">%1$s（%2$s）を一覧から削除します。元に戻せません。</string>
+    <string name="deleted">削除しました</string>
+    <string name="select_all">すべて選択</string>
+    <string name="clear_all">すべて解除</string>
+
+    <!-- 宛先の追加・編集 -->
+    <string name="edit_title_new">宛先を追加</string>
+    <string name="edit_title_edit">宛先を編集</string>
+    <string name="label_name">名前</string>
+    <string name="label_phone">電話番号</string>
+    <string name="label_amount">金額（任意）</string>
+    <string name="label_memo">メモ（任意）</string>
+    <string name="hint_name">例）山田 太郎</string>
+    <string name="hint_phone">例）09012345678</string>
+    <string name="hint_amount">例）12000</string>
+    <string name="hint_memo">例）先月分のご請求</string>
+    <string name="send_target">この宛先を送信対象にする</string>
+    <string name="error_name_required">名前を入力してください</string>
+    <string name="error_phone_invalid">電話番号を正しく入力してください（例：09012345678）</string>
+    <string name="saved">保存しました</string>
+
+    <!-- まとめて登録 -->
+    <string name="bulk_title">まとめて登録（テキスト貼付）</string>
+    <string name="bulk_guide">1行に1件ずつ、カンマ（,）またはタブで区切って貼り付けてください。\n名前,電話番号,金額,メモ（金額とメモは省略できます）</string>
+    <string name="bulk_example">例）\n山田 太郎,09012345678,12000,先月分\n佐藤 花子,08011112222,8000</string>
+    <string name="bulk_hint">ここに貼り付け</string>
+    <string name="bulk_add_action">追加する</string>
+    <string name="bulk_result">%1$d 件を登録しました（取り込めなかった行：%2$d 件）</string>
+    <string name="bulk_result_ok">%1$d 件を登録しました</string>
+    <string name="bulk_nothing">登録できる行が見つかりませんでした。区切り文字と電話番号を確認してください。</string>
+
+    <!-- テンプレート -->
+    <string name="template_title">テンプレートを編集</string>
+    <string name="template_guide">本文に次のタグを入れると、宛先ごとの内容に置き換わります。\n｛名前｝ ｛金額｝ ｛メモ｝</string>
+    <string name="template_label">本文テンプレート</string>
+    <string name="template_reset">初期の文面に戻す</string>
+    <string name="template_reset_done">初期の文面に戻しました</string>
+    <string name="template_saved">テンプレートを保存しました</string>
+    <string name="template_empty">本文が空です。メッセージを入力してください。</string>
+    <string name="default_template">いつもお世話になっております。\n｛名前｝様、ご請求の件でご連絡いたしました。\n金額：｛金額｝円\n｛メモ｝\nご確認のほどよろしくお願いいたします。</string>
+
+    <!-- プレビュー -->
+    <string name="preview_title">送信内容の確認</string>
+    <string name="preview_subtitle">この内容で送信します。よく確認してください。</string>
+    <string name="preview_count">%1$d 件に送信します</string>
+    <string name="preview_none">送信対象の宛先がありません。一覧のチェックを入れてください。</string>
+    <string name="preview_send">この内容で送信する</string>
+    <string name="preview_confirm_title">送信しますか？</string>
+    <string name="preview_confirm_body">%1$d 件に順番に送信します。送信は1件ずつ約2秒おきに行われます。途中で止められません。</string>
+    <string name="preview_warn_amount">金額が未入力です</string>
+    <string name="preview_warn_phone">電話番号が正しくない可能性があります</string>
+    <string name="preview_warn_long">本文が長いため、複数のSMSに分割されます</string>
+    <string name="preview_warn_empty">本文が空です</string>
+
+    <!-- 送信中 -->
+    <string name="sending_title">送信中</string>
+    <string name="sending_keep_open">画面を閉じずにお待ちください</string>
+    <string name="sending_progress">%1$d / %2$d 件を送信中…</string>
+    <string name="sending_done_progress">完了：成功 %1$d 件／失敗 %2$d 件</string>
+    <string name="sending_close">閉じる</string>
+    <string name="sending_stop_title">送信を中止しますか？</string>
+    <string name="sending_stop_body">まだ送っていない宛先には送信されません。送信済みの分は取り消せません。</string>
+    <string name="sending_stop_yes">中止する</string>
+    <string name="sending_stop_no">続ける</string>
+    <string name="sending_stopped_progress">中止しました：成功 %1$d 件／失敗 %2$d 件</string>
+
+    <string name="state_waiting">待機中</string>
+    <string name="state_sending">送信中…</string>
+    <string name="state_ok">送信成功</string>
+    <string name="state_fail">送信失敗</string>
+    <string name="state_timeout">結果が届きませんでした</string>
+
+    <!-- 権限 -->
+    <string name="permission_title">SMSの送信許可が必要です</string>
+    <string name="permission_body">このアプリでSMSを送るには、次の画面で「許可」を選んでください。</string>
+    <string name="permission_allow">許可する</string>
+    <string name="permission_granted">SMSの送信が許可されました</string>
+    <string name="permission_denied">許可されませんでした。設定アプリの「アプリ」→「SMSまとめて送信」→「権限」から許可できます。</string>
+    <string name="permission_settings">設定を開く</string>
+    <string name="permission_needed_short">SMSの送信が許可されていません</string>
+
+    <string name="no_sms_support">この端末ではSMSを送信できない可能性があります</string>
+    <string name="sms_send_error">送信を開始できませんでした：%1$s</string>
+</resources>
